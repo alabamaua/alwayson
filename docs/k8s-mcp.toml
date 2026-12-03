@@ -1,0 +1,11 @@
+# Config for kubernetes-mcp-server (npx kubernetes-mcp-server@latest --config docs/k8s-mcp.toml),
+# used as alwayson's `k8s` upstream MCP server. Read-only, core tools only, no Secrets.
+# alwayson pins calls to --context and filters write tools by name, but relies on these settings.
+# RBAC on the kubeconfig identity is still the real access control.
+read_only = true
+toolsets = ["core"]
+
+[[denied_resources]]
+group = ""
+version = "v1"
+kind = "Secret"

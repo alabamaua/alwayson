@@ -49,6 +49,22 @@ The reflection system prompt lives in the x-ray `session` map (`memory_key=promp
 
 Do not point this agent at a production cluster unless you explicitly mean to.
 
+### Kubernetes and GitHub MCP (image → source version)
+
+Attach a `k8s` and a `gh` upstream server so chat and reflection can read a pod's running image and match its tag to a GitHub release, tag or commit:
+
+```bash
+./bin/alwayson ... \
+  --github-owner=triageagent-dev \
+  --mcp-server="k8s=cmd:npx -y kubernetes-mcp-server@latest --config $PWD/docs/k8s-mcp.toml" \
+  --mcp-server='gh=cmd:docker run -i --rm -e GITHUB_PERSONAL_ACCESS_TOKEN -e GITHUB_READ_ONLY=1 -e GITHUB_TOOLSETS=repos ghcr.io/github/github-mcp-server'
+```
+
+- The names matter: `k8s`/`kubernetes`/`kube` and `github`/`gh` turn on the guards. k8s calls are pinned to `--context`. GitHub calls naming an owner outside `--github-owner` are refused.
+- Both servers run read-only (`docs/k8s-mcp.toml` also denies Secrets; `GITHUB_READ_ONLY=1`). Keep those settings: alwayson's own write-tool filter is name-based and does not catch every noun-first write tool.
+- Tools appear as `k8s_<tool>` and `gh_<tool>`. The image-lookup steps are in `docs/*-system-prompt.md`. Seeding only writes a prompt that is missing, so if `prompt:chat-system-prompt` / `prompt:reflection-system-prompt` already exist in x-ray memory, update them there to pick up the new steps.
+- `kubernetes-mcp-server` 0.1.x reads its settings only from `--config`; older flags like `--read-only` make it exit at startup.
+
 ## Docs and skills
 
 - [docs/always-on.html](docs/always-on.html) — how this agent was built, as a slide-style chat replay (open in a browser)

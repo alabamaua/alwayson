@@ -8,6 +8,7 @@ Environment variables used by some flags (set them in the shell, never in the re
 - `GEMINI_API_KEY` — Developer API key when `--gemini-auth` is `auto` or `apikey`.
 - `GOOGLE_CLOUD_PROJECT` — fallback Vertex project for `--gemini-project`.
 - `MCP_<NAME>_TOKEN` — optional bearer token for the upstream MCP server named `<NAME>`.
+- `GITHUB_PERSONAL_ACCESS_TOKEN` — token for a stdio `github`/`gh` server; if unset, `gh auth token` is used.
 
 | Flag | Default | Description |
 | --- | --- | --- |
@@ -34,6 +35,7 @@ Environment variables used by some flags (set them in the shell, never in the re
 | `--gemini-location` | `global` | Vertex AI location for ADC auth. Defaults to global (use us-central1 if a model requires a regional endpoint). |
 | `--gemini-project` | (empty) | Google Cloud project for ADC/Vertex. Defaults to $GOOGLE_CLOUD_PROJECT, then the current gcloud project. |
 | `--gemini-timeout` | `30s` | Timeout for each Gemini request (default 30s). |
+| `--github-owner` | `triageagent-dev` | Comma-separated GitHub owners (orgs or users) that a github/gh --mcp-server may read, for example to find the source of a container image. Calls naming another owner are refused. Empty allows any owner the token can see. |
 | `--kubeconfig` | (empty) | Path to a kubeconfig file. Defaults to $KUBECONFIG or ~/.kube/config. If no file is found, in-cluster config is used. |
 | `--llm` | `gemini` | Model backend for decisions, reflection and chat: gemini (default; needs --gemini) or claude-cli (runs the local Claude Code CLI with its own login, for testing; no --gemini needed). Voice always needs --gemini. |
 | `--log-format` | `console` | Log format: json or console. |
