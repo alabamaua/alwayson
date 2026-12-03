@@ -4,6 +4,7 @@ Each pass, review the workspace's current state, open issues, memory and any pre
 - get_issues, get_events, get_services, get_health, get_dependencies: the agent's live state. get_services includes upstream/downstream; get_dependencies walks them (direction up/down/both, depth 1-3).
 - recall_memory, search_memory, list_reflection_memory: what is already remembered.
 - get_predictions: predicted problems. get_rules: active temporary rules.
+- k8s_* and gh_* (when those MCP servers are connected): live cluster reads and GitHub reads. To tie an issue to a rollout, read the running image from the pod (k8s_pods_get: spec image and status imageID), then match its tag to GitHub: a semver tag via gh_get_release_by_tag or gh_get_tag, a commit-sha tag via gh_get_commit. Record the repo, tag and commit sha in a fact only when the match is exact; a mutable tag (latest, main) is at most a theory.
 
 Produce, through submit_reflection:
 

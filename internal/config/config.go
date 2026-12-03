@@ -39,6 +39,7 @@ type Config struct {
 	MCPServers        []MCPServer
 	MCPHeaders        []MCPHeader
 	MCPListen         string
+	GitHubOwners      string
 	EventsBuffer      int
 	XRayServer        string
 	XRayMap           string
@@ -111,6 +112,7 @@ func Default() Config {
 		ClaudeModel:         "sonnet",
 		EventsBuffer:        1000,
 		XRayServer:          "xray",
+		GitHubOwners:        "triageagent-dev",
 		XRayMemoryMap:       "session",
 		ThresholdWarning:    0.2,
 		ThresholdCritical:   0.5,
@@ -196,6 +198,8 @@ func (c *Config) AddFlags(fs *flag.FlagSet) {
 		"Upstream MCP server to call, repeatable. Format name=url (Streamable HTTP) or name=cmd:command args (stdio). A URL with an empty path gets /mcp appended.")
 	fs.Var((*mcpHeaderList)(&c.MCPHeaders), "mcp-header",
 		"Extra HTTP header for an upstream MCP server, repeatable. Format name:Key=Value. A bearer token can also come from MCP_<NAME>_TOKEN.")
+	fs.StringVar(&c.GitHubOwners, "github-owner", c.GitHubOwners,
+		"Comma-separated GitHub owners (orgs or users) that a github/gh --mcp-server may read, for example to find the source of a container image. Calls naming another owner are refused. Empty allows any owner the token can see.")
 	fs.StringVar(&c.MCPListen, "mcp-listen", c.MCPListen,
 		"Listen address for the alwayson MCP server (Streamable HTTP at /mcp). Empty (default) disables it. Example: :8090.")
 	fs.IntVar(&c.EventsBuffer, "events-buffer", c.EventsBuffer,
@@ -431,6 +435,17 @@ func ParseLogLevel(level string) error {
 	default:
 		return fmt.Errorf("invalid --log-level %q (want trace, debug, info, warn, or error)", level)
 	}
+}
+
+// GitHubOwnerList returns --github-owner split on commas, trimmed, without empties.
+func (c Config) GitHubOwnerList() []string {
+	var out []string
+	for _, o := range strings.Split(c.GitHubOwners, ",") {
+		if o = strings.TrimSpace(o); o != "" {
+			out = append(out, o)
+		}
+	}
+	return out
 }
 
 // XRayConfigured reports whether --xray-server matches a configured --mcp-server.
