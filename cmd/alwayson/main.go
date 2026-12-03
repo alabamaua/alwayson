@@ -49,6 +49,11 @@ func run() error {
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		return err
 	}
+	// Flag parsing stops at the first non-flag argument, silently dropping
+	// every flag after it (e.g. a "\ " line continuation with a trailing space).
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q: alwayson takes flags only; everything after it was ignored (trailing space after a \\ line continuation?)", fs.Arg(0))
+	}
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
@@ -147,8 +152,15 @@ func run() error {
 	}
 	xrayConfigured := cfg.XRayConfigured()
 	xrayConnected := mcpMgr != nil && mcpMgr.HasServer(xrayName)
-	decisionsOn := cfg.DecisionsSeverity && cfg.Gemini && gem != nil
-	if decisionsOn {
+	// llmOn: a model backend for decisions, reflection and chat exists —
+	// Gemini (--gemini) or the local Claude Code CLI (--llm=claude-cli).
+	llmOn := cfg.ClaudeCLI() || (cfg.Gemini && gem != nil)
+	var decisionCLI *llm.ClaudeCLI
+	decisionsOn := cfg.DecisionsSeverity && llmOn
+	if decisionsOn && cfg.ClaudeCLI() {
+		decisionCLI = &llm.ClaudeCLI{Bin: cfg.ClaudeBin, Model: cfg.ClaudeModel, Timeout: cfg.DecisionTimeout, Log: log, Name: "decision"}
+		log.Info().Str("llm", "claude-cli").Str("bin", cfg.ClaudeBin).Str("model", cfg.ClaudeModel).Msg("decisions, reflection and chat use the local Claude Code CLI")
+	} else if decisionsOn {
 		if err := gem.DecisionsAvailable(); err != nil {
 			log.Warn().Err(err).Str("backend", gem.BackendName()).Str("model", gem.Models().Decision).
 				Msg("decisions unavailable on " + gem.BackendName() + ", starting severity kept")
@@ -168,14 +180,15 @@ func run() error {
 		Bool("decisions.severity", decisionsOn).
 		Bool("decisions.flag", cfg.DecisionsSeverity).
 		Bool("gemini", cfg.Gemini).
+		Str("llm", cfg.LLM).
 		Float64("thresholdWarning", cfg.ThresholdWarning).
 		Float64("thresholdCritical", cfg.ThresholdCritical).
 		Dur("decisionTimeout", cfg.DecisionTimeout).
 		Msg("event pipeline")
 
-	reflectionOn := cfg.Reflection && pipelineOn && cfg.Gemini && gem != nil
+	reflectionOn := cfg.Reflection && pipelineOn && llmOn
 	if cfg.Reflection && !reflectionOn {
-		log.Info().Bool("pipeline", pipelineOn).Bool("gemini", cfg.Gemini).Msg("reflection needs --gemini and the x-ray pipeline; reflection off")
+		log.Info().Bool("pipeline", pipelineOn).Bool("gemini", cfg.Gemini).Str("llm", cfg.LLM).Msg("reflection needs a model (--gemini or --llm=claude-cli) and the x-ray pipeline; reflection off")
 	}
 	var ruleStore *rules.Store
 	if reflectionOn && cfg.ReflectionRules {
@@ -190,10 +203,12 @@ func run() error {
 			log.Warn().Err(err).Str("server", xrayName).Msg("x-ray tool schema discovery failed; using documented argument names")
 		}
 		var decider analyzer.Decider
-		if decisionsOn {
+		if decisionsOn && decisionCLI != nil {
+			decider = &analyzer.LLMDecider{LLM: decisionCLI}
+		} else if decisionsOn {
 			decider = &analyzer.GeminiDecider{Client: gem}
-		} else if cfg.DecisionsSeverity && !cfg.Gemini {
-			log.Info().Msg("decisions.severity is on but --gemini is off; starting severity will be kept")
+		} else if cfg.DecisionsSeverity && !llmOn {
+			log.Info().Msg("decisions.severity is on but no model is enabled (--gemini or --llm=claude-cli); starting severity will be kept")
 		}
 		an = analyzer.New(analyzer.Options{
 			Memory:            analyzer.Adapter{Client: xr},
@@ -250,6 +265,9 @@ func run() error {
 	if gem != nil {
 		gem.Tracker = tracker
 	}
+	if decisionCLI != nil {
+		decisionCLI.Tracker = tracker
+	}
 
 	sources := mcpserver.Sources{
 		Issues:   store,
@@ -269,7 +287,7 @@ func run() error {
 		Log:         log,
 	})
 	if reflectionOn {
-		if err := startReflection(ctx, cfg, log, gem, xr, sources, store, evbuf, ruleStore, health, workspace, tools); err != nil {
+		if err := startReflection(ctx, cfg, log, newLLM(cfg, log, gem, tracker, "reflection", cfg.ReflectionCallTimeout), llmBackend(cfg, gem), xr, sources, store, evbuf, ruleStore, health, workspace, tools); err != nil {
 			return err
 		}
 	}
@@ -309,13 +327,14 @@ func newUI(ctx context.Context, cfg config.Config, log zerolog.Logger, gem *gemi
 	if tools == nil {
 		tools = srv.Internal()
 	}
+	chatModel := effectiveModel(cfg, cfg.ChatModel)
 	opts := ui.Options{
 		Tools:       tools,
 		Services:    sources.Services,
 		Catalog:     sources.Services,
 		Events:      sources.Events,
 		Issues:      store,
-		ChatModel:   cfg.ChatModel,
+		ChatModel:   chatModel,
 		ChatTimeout: 2 * cfg.ChatTimeout,
 		VoiceModel:  firstNonEmpty(cfg.VoiceModel, cfg.GeminiLiveModel),
 		Usage:       tracker,
@@ -323,7 +342,7 @@ func newUI(ctx context.Context, cfg config.Config, log zerolog.Logger, gem *gemi
 		Version:     version.Version,
 		Log:         log,
 	}
-	engine := &chat.Engine{Model: cfg.ChatModel, Tools: tools, Log: log}
+	engine := &chat.Engine{Model: chatModel, Tools: tools, Log: log}
 	if xr != nil {
 		engine.Memory = xr
 		loader := &prompt.Loader{Mem: xr, Key: cfg.ChatPromptKey, TTL: cfg.ReflectionPromptTTL, Log: log}
@@ -332,17 +351,17 @@ func newUI(ctx context.Context, cfg config.Config, log zerolog.Logger, gem *gemi
 			seedChatPrompt(ctx, cfg, log, xr, loader)
 		}
 	}
+	if cfg.ClaudeCLI() || (cfg.Gemini && gem != nil) {
+		engine.LLM = newLLM(cfg, log, gem, tracker, "chat", cfg.ChatTimeout)
+	}
+	opts.Chat = engine // without a model: tools for the views; chat reports disabled
 	if cfg.Gemini && gem != nil {
-		engine.LLM = llm.Gemini{Client: gem, Timeout: cfg.ChatTimeout, Log: log, Name: "chat"}
-		opts.Chat = engine
 		model := opts.VoiceModel
 		opts.Live = func(ctx context.Context, lc *genai.LiveConnectConfig) (ui.LiveSession, error) {
 			return gem.ConnectLiveModel(ctx, model, lc)
 		}
-	} else {
-		opts.Chat = engine // tools for the views; chat/voice report disabled
 	}
-	log.Info().Str("component", "ui").Str("listen", cfg.MCPListen).Bool("chat", engine.LLM != nil).Str("chat_model", cfg.ChatModel).
+	log.Info().Str("component", "ui").Str("listen", cfg.MCPListen).Bool("chat", engine.LLM != nil).Str("chat_model", chatModel).
 		Bool("voice", opts.Live != nil).Str("voice_model", opts.VoiceModel).Str("prompt_key", cfg.ChatPromptKey).Msg("web UI enabled")
 	return ui.Handler(opts)
 }
@@ -365,6 +384,33 @@ func seedChatPrompt(ctx context.Context, cfg config.Config, log zerolog.Logger, 
 	log.Info().Str("component", "ui").Str("prompt_key", cfg.ChatPromptKey).Str("file", cfg.ChatPromptSeed).Str("memory_map", xr.MemoryMap()).Msg("seeded chat system prompt into x-ray memory")
 }
 
+// newLLM builds the model backend for one component (reflection or chat):
+// the local Claude Code CLI with --llm=claude-cli, otherwise Gemini.
+func newLLM(cfg config.Config, log zerolog.Logger, gem *gemini.Client, tracker *usage.Tracker, name string, timeout time.Duration) llm.LLM {
+	if cfg.ClaudeCLI() {
+		return llm.ClaudeCLI{Bin: cfg.ClaudeBin, Model: cfg.ClaudeModel, Timeout: timeout, Tracker: tracker, Log: log, Name: name}
+	}
+	return llm.Gemini{Client: gem, Timeout: timeout, Log: log, Name: name}
+}
+
+// effectiveModel is the model a component really uses: with --llm=claude-cli
+// a Gemini default (e.g. --chat-model) resolves to --claude-model, so the UI,
+// logs and usage show the model that runs.
+func effectiveModel(cfg config.Config, m string) string {
+	if cfg.ClaudeCLI() {
+		return llm.ClaudeCLI{Model: cfg.ClaudeModel}.ResolveModel(m)
+	}
+	return m
+}
+
+// llmBackend names the model backend for logs.
+func llmBackend(cfg config.Config, gem *gemini.Client) string {
+	if cfg.ClaudeCLI() {
+		return "claude-cli"
+	}
+	return gem.BackendName()
+}
+
 func firstNonEmpty(ss ...string) string {
 	for _, s := range ss {
 		if s != "" {
@@ -385,7 +431,7 @@ func gateOrNil(s *rules.Store) analyzer.EventGate {
 // startReflection wires the reflection loop: the system prompt from x-ray
 // memory (optionally seeded once from a file), the in-process tools, the
 // Gemini reflection model, predictions, and the announcer.
-func startReflection(ctx context.Context, cfg config.Config, log zerolog.Logger, gem *gemini.Client, xr *xray.Client,
+func startReflection(ctx context.Context, cfg config.Config, log zerolog.Logger, model llm.LLM, backend string, xr *xray.Client,
 	sources mcpserver.Sources, store *issue.Store, evbuf *observe.EventBuffer, ruleStore *rules.Store, health *reflection.HealthStore, workspace string, tools mcpserver.ToolRunner) error {
 	prompt := &reflection.PromptLoader{Mem: xr, Key: cfg.ReflectionPromptKey, QN: cfg.ReflectionPromptQN, TTL: cfg.ReflectionPromptTTL, Log: log}
 	lctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -415,7 +461,7 @@ func startReflection(ctx context.Context, cfg config.Config, log zerolog.Logger,
 	}
 	mem := analyzer.Adapter{Client: xr}
 	runner := reflection.New(reflection.Config{
-		Model:            cfg.ReflectionModel,
+		Model:            effectiveModel(cfg, cfg.ReflectionModel),
 		Interval:         cfg.ReflectionInterval,
 		CheckInterval:    cfg.ReflectionCheckInterval,
 		MinEarlyGap:      cfg.ReflectionMinEarlyGap,
@@ -430,7 +476,7 @@ func startReflection(ctx context.Context, cfg config.Config, log zerolog.Logger,
 		DryRun:           cfg.ReflectionDryRun,
 		DefaultWorkspace: workspace,
 	}, reflection.Deps{
-		LLM:         llm.Gemini{Client: gem, Timeout: cfg.ReflectionCallTimeout, Log: log, Name: "reflection"},
+		LLM:         model,
 		Memory:      xr,
 		Tools:       tools,
 		Prompt:      prompt,
@@ -445,7 +491,7 @@ func startReflection(ctx context.Context, cfg config.Config, log zerolog.Logger,
 	log.Info().
 		Str("component", "reflection").
 		Str("model", rc.Model).
-		Str("backend", gem.BackendName()).
+		Str("backend", backend).
 		Dur("interval", rc.Interval).
 		Dur("checkInterval", rc.CheckInterval).
 		Dur("minEarlyGap", rc.MinEarlyGap).

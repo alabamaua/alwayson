@@ -8,6 +8,7 @@ import (
 
 	"github.com/triageagent-dev/alwayson/internal/gemini"
 	"github.com/triageagent-dev/alwayson/internal/issue"
+	"github.com/triageagent-dev/alwayson/internal/llm"
 	"google.golang.org/genai"
 )
 
@@ -137,4 +138,39 @@ func PromptContainsForbidden(prompt string) bool {
 		}
 	}
 	return false
+}
+
+// LLMDecider scores issues with any llm.LLM (used with --llm=claude-cli). The
+// model is asked for the same JSON object as the Decisions API returns.
+type LLMDecider struct {
+	LLM   llm.LLM
+	Model string
+}
+
+// Decide implements Decider.
+func (d *LLMDecider) Decide(ctx context.Context, in DecisionInput) (Decision, error) {
+	if d == nil || d.LLM == nil {
+		return Decision{}, gemini.ErrDisabled
+	}
+	resp, err := d.LLM.Generate(ctx, llm.Request{
+		Model:  d.Model,
+		System: decisionSystem,
+		Turns:  []llm.Turn{{Role: "user", Text: FormatDecisionPrompt(in)}},
+	})
+	if err != nil {
+		return Decision{}, err
+	}
+	var parsed struct {
+		Severity    string  `json:"severity"`
+		Reason      string  `json:"reason"`
+		Probability float64 `json:"probability"`
+	}
+	if err := llm.DecodeJSONText(resp.Text, &parsed); err != nil {
+		return Decision{}, fmt.Errorf("decode decision: %w", err)
+	}
+	sev, ok := issue.ParseSeverity(parsed.Severity)
+	if !ok {
+		return Decision{}, fmt.Errorf("decision: unknown severity %q", parsed.Severity)
+	}
+	return Decision{Severity: sev, Reason: parsed.Reason, Probability: parsed.Probability, Model: resp.Model}, nil
 }

@@ -30,20 +30,26 @@ type Config struct {
 	GeminiFastModel     string
 	GeminiLiveModel     string
 	GeminiTimeout       time.Duration
-	MCPServers          []MCPServer
-	MCPHeaders          []MCPHeader
-	MCPListen           string
-	EventsBuffer        int
-	XRayServer          string
-	XRayMap             string
-	XRayMemoryMap       string
-	Workspace           string
-	ThresholdWarning    float64
-	ThresholdCritical   float64
-	DecisionsSeverity   bool
-	DecisionTimeout     time.Duration
-	QPS                 float64
-	Burst               int
+
+	// LLM picks the backend for decisions, reflection and chat: gemini or
+	// claude-cli (the local Claude Code CLI, for testing).
+	LLM               string
+	ClaudeBin         string
+	ClaudeModel       string
+	MCPServers        []MCPServer
+	MCPHeaders        []MCPHeader
+	MCPListen         string
+	EventsBuffer      int
+	XRayServer        string
+	XRayMap           string
+	XRayMemoryMap     string
+	Workspace         string
+	ThresholdWarning  float64
+	ThresholdCritical float64
+	DecisionsSeverity bool
+	DecisionTimeout   time.Duration
+	QPS               float64
+	Burst             int
 
 	Reflection                bool
 	ReflectionModel           string
@@ -100,6 +106,9 @@ func Default() Config {
 		GeminiFastModel:     "gemini-3.5-flash-lite",
 		GeminiLiveModel:     "gemini-3.8-live",
 		GeminiTimeout:       30 * time.Second,
+		LLM:                 "gemini",
+		ClaudeBin:           "claude",
+		ClaudeModel:         "sonnet",
 		EventsBuffer:        1000,
 		XRayServer:          "xray",
 		XRayMemoryMap:       "session",
@@ -177,6 +186,12 @@ func (c *Config) AddFlags(fs *flag.FlagSet) {
 		"Model ID for Live sessions (default gemini-3.8-live).")
 	fs.DurationVar(&c.GeminiTimeout, "gemini-timeout", c.GeminiTimeout,
 		"Timeout for each Gemini request (default 30s).")
+	fs.StringVar(&c.LLM, "llm", c.LLM,
+		"Model backend for decisions, reflection and chat: gemini (default; needs --gemini) or claude-cli (runs the local Claude Code CLI with its own login, for testing; no --gemini needed). Voice always needs --gemini.")
+	fs.StringVar(&c.ClaudeBin, "claude-bin", c.ClaudeBin,
+		"Path to the Claude Code CLI used by --llm=claude-cli (default claude).")
+	fs.StringVar(&c.ClaudeModel, "claude-model", c.ClaudeModel,
+		"Claude model for --llm=claude-cli (alias like sonnet, haiku, opus, or a full id). Used wherever --reflection-model/--chat-model name a Gemini model. Default sonnet.")
 	fs.Var((*mcpServerList)(&c.MCPServers), "mcp-server",
 		"Upstream MCP server to call, repeatable. Format name=url (Streamable HTTP) or name=cmd:command args (stdio). A URL with an empty path gets /mcp appended.")
 	fs.Var((*mcpHeaderList)(&c.MCPHeaders), "mcp-header",
@@ -273,6 +288,11 @@ func (c *Config) AddFlags(fs *flag.FlagSet) {
 		"TTL for usage notes in --xray-memory-map (type=usage, memory_key=usage:<model>:<yyyy-mm-dd>). Default 35d.")
 }
 
+// ClaudeCLI reports whether --llm=claude-cli.
+func (c Config) ClaudeCLI() bool {
+	return strings.EqualFold(strings.TrimSpace(c.LLM), "claude-cli")
+}
+
 // stringList is a repeatable string flag.
 type stringList []string
 
@@ -320,6 +340,13 @@ func (c *Config) Validate() error {
 	case "", "auto", "apikey", "adc":
 	default:
 		return fmt.Errorf("invalid --gemini-auth %q (want auto, apikey, or adc)", c.GeminiAuth)
+	}
+	switch c.LLM = strings.ToLower(strings.TrimSpace(c.LLM)); c.LLM {
+	case "":
+		c.LLM = "gemini"
+	case "gemini", "claude-cli":
+	default:
+		return fmt.Errorf("invalid --llm %q (want gemini or claude-cli)", c.LLM)
 	}
 	if c.GeminiTimeout < 0 {
 		return fmt.Errorf("invalid --gemini-timeout %s (must be >= 0)", c.GeminiTimeout)

@@ -16,6 +16,8 @@ Environment variables used by some flags (set them in the shell, never in the re
 | `--chat-prompt-key` | `chat-system-prompt` | Name of the chat/voice system prompt in x-ray memory: type=prompt, memory_key=prompt:<key> in --xray-memory-map. Default chat-system-prompt. If missing, a short built-in prompt is used. |
 | `--chat-prompt-seed` | (empty) | Local file to seed the chat system prompt into x-ray memory once, only if missing. Example: docs/chat-system-prompt.md. |
 | `--chat-timeout` | `2m0s` | Timeout for one chat model turn (default 2m). A whole chat request gets twice that. |
+| `--claude-bin` | `claude` | Path to the Claude Code CLI used by --llm=claude-cli (default claude). |
+| `--claude-model` | `sonnet` | Claude model for --llm=claude-cli (alias like sonnet, haiku, opus, or a full id). Used wherever --reflection-model/--chat-model name a Gemini model. Default sonnet. |
 | `--context` | (empty) | Kubeconfig context to use. Defaults to the current-context. |
 | `--daily-cost-limit` | (empty) | Estimated USD cap across all models per calendar day. 0 (default) means unlimited. Clearly an estimate, not a billed amount. |
 | `--decision-timeout` | `20s` | Timeout for a decision-model call (default 20s). On timeout the starting severity stays. |
@@ -33,6 +35,7 @@ Environment variables used by some flags (set them in the shell, never in the re
 | `--gemini-project` | (empty) | Google Cloud project for ADC/Vertex. Defaults to $GOOGLE_CLOUD_PROJECT, then the current gcloud project. |
 | `--gemini-timeout` | `30s` | Timeout for each Gemini request (default 30s). |
 | `--kubeconfig` | (empty) | Path to a kubeconfig file. Defaults to $KUBECONFIG or ~/.kube/config. If no file is found, in-cluster config is used. |
+| `--llm` | `gemini` | Model backend for decisions, reflection and chat: gemini (default; needs --gemini) or claude-cli (runs the local Claude Code CLI with its own login, for testing; no --gemini needed). Voice always needs --gemini. |
 | `--log-format` | `console` | Log format: json or console. |
 | `--log-level` | `info` | Log level: trace, debug, info, warn, or error. |
 | `--master` | (empty) | Optional Kubernetes API server URL, overriding the value in the selected context. |

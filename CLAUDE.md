@@ -39,5 +39,5 @@ Everything is wired in `cmd/alwayson/main.go` (`run()`), which builds the shared
 ## Conventions that bite
 
 - **UI** (`docs/ui-conventions.md`): plain ES modules, no build step/npm/framework. Never use `innerHTML` with data — build nodes with `el()`/`svg()` from `dom.js` and `textContent`. CSP is `default-src 'self'` (no inline scripts/styles, no CDNs). Only `api.js` talks to the server. The UI is strictly read-only: no controls that change issues, rules or memory. Static files are embedded, so rebuild the binary after editing them.
-- Gemini-dependent features (decisions, reflection, chat, voice) require `--gemini`; the code must degrade gracefully when it's off or a call fails.
+- Model-dependent features (decisions, reflection, chat, voice) require `--gemini`, or `--llm=claude-cli` for local testing (`internal/llm/claudecli.go` runs `claude -p` and emulates function calling through a JSON reply; voice stays Gemini-only). The code must degrade gracefully when no model is on or a call fails.
 - `skills/build-always-on-agent/SKILL.md` documents how the project was built step by step; it is a guide, not a spec of current behaviour.
