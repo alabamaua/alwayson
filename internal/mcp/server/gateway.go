@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"path"
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -20,11 +21,12 @@ type ToolRunner interface {
 }
 
 // GatewayOptions control which upstream MCP tools are offered and which
-// calls are allowed. Write tools are never advertised or invoked.
+// calls are allowed.
 type GatewayOptions struct {
-	// Skip is a set of upstream server names not to expose (the x-ray
-	// server is used internally and has write tools).
-	Skip []string
+	// AllowTools maps a lower-cased server name to the tool names (or
+	// path.Match patterns) it may expose. A server with no entry exposes
+	// every tool.
+	AllowTools map[string][]string
 	// AllowOwners, if non-empty, is the only GitHub org/user a github
 	// server may touch (owner, org, or owner/repo).
 	AllowOwners []string
@@ -34,8 +36,8 @@ type GatewayOptions struct {
 	Log         zerolog.Logger
 }
 
-// Gateway wraps Internal tools and selected read-only tools from upstream
-// MCP servers, prefixed as <server>_<tool>.
+// Gateway wraps Internal tools and the allowed tools from upstream MCP
+// servers, prefixed as <server>_<tool>.
 type Gateway struct {
 	inner *Internal
 	mcp   *mcpclient.Manager
@@ -51,10 +53,19 @@ func NewGateway(inner *Internal, m *mcpclient.Manager, opts GatewayOptions) Tool
 	return &Gateway{inner: inner, mcp: m, opts: opts, log: opts.Log.With().Str("component", "mcp-gateway").Logger()}
 }
 
-func (g *Gateway) skip(server string) bool {
-	name := strings.ToLower(strings.TrimSpace(server))
-	for _, s := range g.opts.Skip {
-		if strings.ToLower(strings.TrimSpace(s)) == name {
+// toolAllowed reports whether tool of server passes --mcp-allow-tools.
+func (g *Gateway) toolAllowed(server, tool string) bool {
+	return ToolAllowed(g.opts.AllowTools[strings.ToLower(strings.TrimSpace(server))], tool)
+}
+
+// ToolAllowed matches tool against an allow list of exact names and
+// path.Match patterns. A nil or empty list allows everything.
+func ToolAllowed(patterns []string, tool string) bool {
+	if len(patterns) == 0 {
+		return true
+	}
+	for _, p := range patterns {
+		if ok, err := path.Match(p, tool); err == nil && ok {
 			return true
 		}
 	}
@@ -80,7 +91,7 @@ func (g *Gateway) Specs() []ToolSpec {
 		seen[s.Name] = true
 	}
 	for _, t := range tools {
-		if t.Name == "" || g.skip(t.Server) || !AllowReadOnly(t.Name) {
+		if t.Name == "" || !g.toolAllowed(t.Server, t.Name) {
 			continue
 		}
 		name := UpstreamToolName(t.Server, t.Name)
@@ -92,13 +103,13 @@ func (g *Gateway) Specs() []ToolSpec {
 		if desc == "" {
 			desc = t.Name
 		}
-		desc = fmt.Sprintf("Read-only tool from the %s MCP server. %s", t.Server, desc)
+		desc = fmt.Sprintf("Tool from the %s MCP server. %s", t.Server, desc)
 		out = append(out, ToolSpec{Name: name, Description: desc, InputSchema: schemaFromAny(t.InputSchema)})
 	}
 	return out
 }
 
-// Call runs an internal or prefixed upstream tool, applying the read-only
+// Call runs an internal or prefixed upstream tool, applying the allow list
 // and scope guards.
 func (g *Gateway) Call(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
 	if g.inner != nil {
@@ -112,11 +123,8 @@ func (g *Gateway) Call(ctx context.Context, name string, args map[string]any) (m
 	if !ok {
 		return nil, fmt.Errorf("unknown tool %q", name)
 	}
-	if g.skip(server) {
-		return nil, fmt.Errorf("tool %q is not exposed", name)
-	}
-	if !AllowReadOnly(tool) {
-		return nil, fmt.Errorf("tool %q is not read-only", name)
+	if !g.toolAllowed(server, tool) {
+		return nil, fmt.Errorf("tool %q is not allowed (--mcp-allow-tools)", name)
 	}
 	if args == nil {
 		args = map[string]any{}
@@ -197,47 +205,6 @@ func isK8sServer(name string) bool {
 	default:
 		return false
 	}
-}
-
-// AllowReadOnly reports whether a tool name looks safe to offer as read-only.
-// The upstream server should also be started in read-only mode; this is a
-// second check so write verbs never reach the model or the server.
-func AllowReadOnly(name string) bool {
-	n := strings.ToLower(strings.TrimSpace(name))
-	n = strings.ReplaceAll(n, "-", "_")
-	if n == "" {
-		return false
-	}
-	// Tools that expose or change kubeconfig / credentials.
-	if strings.Contains(n, "kubeconfig") || strings.HasPrefix(n, "configuration_") {
-		return false
-	}
-	denyExact := map[string]bool{
-		"pods_exec": true, "exec": true, "apply": true, "delete": true, "patch": true,
-		"remember": true, "forget": true, "update_code_graph": true, "close_issue": true,
-	}
-	if denyExact[n] {
-		return false
-	}
-	for _, p := range []string{
-		"create_", "update_", "delete_", "put_", "patch_", "apply_", "write_",
-		"edit_", "set_", "remove_", "destroy_", "add_", "post_", "insert_",
-		"merge_", "close_", "push_", "approve_", "assign_", "transfer_",
-		"fork_", "upload_", "cancel_", "rerun_", "dispatch_", "lock_",
-		"unlock_", "install_", "uninstall_", "run_", "exec_", "attach_",
-		"scale_", "drain_", "cordon_", "evict_", "replace_", "request_",
-		"star_", "unstar_", "follow_", "unfollow_", "react_",
-	} {
-		if strings.HasPrefix(n, p) {
-			return false
-		}
-	}
-	for _, s := range []string{"_create", "_update", "_delete", "_write", "_apply", "_exec", "_patch", "_destroy"} {
-		if strings.HasSuffix(n, s) {
-			return false
-		}
-	}
-	return true
 }
 
 // CheckGitHubOwner rejects a call that names an owner/org outside allow.

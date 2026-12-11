@@ -13,7 +13,6 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/triageagent-dev/alwayson/internal/analyzer"
 	"github.com/triageagent-dev/alwayson/internal/issue"
-	mcpserver "github.com/triageagent-dev/alwayson/internal/mcp/server"
 	"github.com/triageagent-dev/alwayson/internal/observe"
 	"github.com/triageagent-dev/alwayson/internal/rules"
 )
@@ -381,7 +380,14 @@ func (p *passRun) converse(ctx context.Context, system, user string) (PassOutput
 	force := ""
 	model := r.cfg.Model
 	var lastProblem string
+	turnsUsed := 0
 	for turn := 0; turn < r.cfg.MaxTurns; turn++ {
+		// The last turn must submit: a model that keeps exploring with
+		// tools would otherwise run out of turns with nothing to show.
+		if turn == r.cfg.MaxTurns-1 {
+			force = toolSubmit
+		}
+		turnsUsed++
 		resp, err := r.d.LLM.Generate(ctx, LLMRequest{Model: r.cfg.Model, System: system, Turns: turns, Tools: decls, ForceTool: force})
 		if err != nil {
 			return PassOutput{}, model, calls, fmt.Errorf("reflection model %s: %w", r.cfg.Model, err)
@@ -455,7 +461,7 @@ func (p *passRun) converse(ctx context.Context, system, user string) (PassOutput
 	if lastProblem == "" {
 		lastProblem = "no submit_reflection call"
 	}
-	return PassOutput{}, model, calls, fmt.Errorf("reflection output rejected: %s", lastProblem)
+	return PassOutput{}, model, calls, fmt.Errorf("reflection output rejected: %s (model turns %d/%d, tool calls %d)", lastProblem, turnsUsed, r.cfg.MaxTurns, calls)
 }
 
 func decodeOutput(args map[string]any) (PassOutput, string) {
@@ -658,7 +664,7 @@ func (p *passRun) dispatch(ctx context.Context, c ToolCall) (map[string]any, err
 		}
 		return map[string]any{"rules": toAnyList(list), "enabled": r.cfg.RulesEnabled}, nil
 	default:
-		if r.d.Tools == nil || !mcpserver.AllowReadOnly(c.Name) {
+		if r.d.Tools == nil {
 			return nil, fmt.Errorf("unknown tool %q", c.Name)
 		}
 		return r.d.Tools.Call(ctx, c.Name, c.Args)

@@ -1,6 +1,7 @@
 // Package chat is the UI chat and voice assistant: a Gemini model with
-// function calling over the agent's read-only internal tools (get_issues,
-// get_events, get_services, get_health, get_dependencies, get_usage) and read-only x-ray memory search.
+// function calling over the agent's internal tools (get_issues, get_events,
+// get_services, get_health, get_dependencies, get_usage), x-ray memory search,
+// and the upstream MCP tools allowed by --mcp-allow-tools.
 // The system prompt is loaded from x-ray memory (prompt:chat-system-prompt)
 // with a short built-in fallback, so chat keeps working without it.
 package chat
@@ -23,9 +24,9 @@ import (
 )
 
 // FallbackPrompt is used when the chat prompt is not in x-ray memory.
-const FallbackPrompt = `You are the operations assistant of an always-on Kubernetes agent. Answer questions about the cluster's services, Warning events, issues, health and service dependencies using the tools; check with a tool before stating facts. get_services includes upstream (what a service depends on), downstream (what depends on it), dependents and blast_radius; get_dependencies walks those edges (direction up/down/both, depth 1-3); get_usage shows per-model caps and current usage. You are read-only: you cannot change issues, rules or memory. Be brief and concrete, cite issue ids and service names, and say when data is missing.`
+const FallbackPrompt = `You are the operations assistant of an always-on Kubernetes agent. Answer questions about the cluster's services, Warning events, issues, health and service dependencies using the tools; check with a tool before stating facts. get_services includes upstream (what a service depends on), downstream (what depends on it), dependents and blast_radius; get_dependencies walks those edges (direction up/down/both, depth 1-3); get_usage shows per-model caps and current usage. You may also use any other tool you are offered, including ones that change things (for example saving a memory note with xray_remember) when the engineer asks; say exactly what you did and what the tool returned. If a tool is not offered or is refused, say so. Be brief and concrete, cite issue ids and service names, and say when data is missing.`
 
-// Tools are the in-process read-only tools (*mcpserver.Internal).
+// Tools are the in-process and allowed upstream tools (mcpserver.ToolRunner).
 type Tools interface {
 	Specs() []mcpserver.ToolSpec
 	Call(ctx context.Context, name string, args map[string]any) (map[string]any, error)
@@ -107,7 +108,7 @@ type searchMemoryArgs struct {
 	Limit int    `json:"limit,omitempty" jsonschema:"max notes, default 20, max 50"`
 }
 
-// ToolDecls lists the read-only tools offered to the model.
+// ToolDecls lists the tools offered to the model: internal and allowed upstream tools plus memory recall/search.
 func (e *Engine) ToolDecls() []llm.ToolDecl {
 	var out []llm.ToolDecl
 	if e.Tools != nil {
@@ -132,7 +133,7 @@ func schemaOf[T any]() *jsonschema.Schema {
 	return s
 }
 
-// CallTool runs one read-only tool and returns its result (or an error map).
+// CallTool runs one tool and returns its result (or an error map).
 // Used by chat and by the voice proxy.
 func (e *Engine) CallTool(ctx context.Context, name string, args map[string]any) map[string]any {
 	out, err := e.dispatch(ctx, name, args)
@@ -180,8 +181,8 @@ func (e *Engine) dispatch(ctx context.Context, name string, args map[string]any)
 		}
 		return map[string]any{"notes": notesOut(notes)}, nil
 	default:
-		if e.Tools == nil || !mcpserver.AllowReadOnly(name) {
-			return nil, fmt.Errorf("unknown or non-read-only tool %q", name)
+		if e.Tools == nil {
+			return nil, fmt.Errorf("unknown tool %q", name)
 		}
 		return e.Tools.Call(ctx, name, args)
 	}

@@ -4,18 +4,36 @@ import (
 	"testing"
 )
 
-func TestAllowReadOnly(t *testing.T) {
-	allow := []string{"list_issues", "get_file_contents", "issue_read", "search_repositories", "pods_list", "pods_log", "resources_list", "get_events", "list_issue_comments"}
-	deny := []string{"remember", "forget", "update_code_graph", "create_issue", "add_issue_comment", "update_file", "delete_file", "pods_exec", "resources_apply", "resources_delete", "configuration_view", "configuration_set", "merge_pull_request", "create_pull_request", "push_files", "run_workflow"}
-	for _, n := range allow {
-		if !AllowReadOnly(n) {
-			t.Errorf("AllowReadOnly(%q) = false, want true", n)
+func TestToolAllowed(t *testing.T) {
+	if !ToolAllowed(nil, "anything") || !ToolAllowed([]string{}, "remember") {
+		t.Fatal("empty allow list must allow every tool")
+	}
+	list := []string{"recall", "remember", "pods_*"}
+	for _, n := range []string{"recall", "remember", "pods_list", "pods_exec"} {
+		if !ToolAllowed(list, n) {
+			t.Errorf("ToolAllowed(%q) = false, want true", n)
 		}
 	}
-	for _, n := range deny {
-		if AllowReadOnly(n) {
-			t.Errorf("AllowReadOnly(%q) = true, want false", n)
+	for _, n := range []string{"forget", "update_code_graph", "resources_list", "recall2"} {
+		if ToolAllowed(list, n) {
+			t.Errorf("ToolAllowed(%q) = true, want false", n)
 		}
+	}
+	if !ToolAllowed([]string{"*"}, "forget") {
+		t.Error("bare * must allow everything")
+	}
+}
+
+func TestGatewayToolAllowedPerServer(t *testing.T) {
+	g := &Gateway{opts: GatewayOptions{AllowTools: map[string][]string{"xray": {"recall", "remember"}}}}
+	if !g.toolAllowed("xray", "remember") || !g.toolAllowed("XRay", "recall") {
+		t.Fatal("listed xray tools must pass, server name is case-insensitive")
+	}
+	if g.toolAllowed("xray", "forget") {
+		t.Fatal("unlisted xray tool must be rejected")
+	}
+	if !g.toolAllowed("k8s", "pods_exec") {
+		t.Fatal("a server with no entry must expose all its tools")
 	}
 }
 

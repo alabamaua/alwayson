@@ -90,16 +90,35 @@ func TestRunCallsToolsThenAnswers(t *testing.T) {
 	}
 }
 
-func TestFallbackPromptAndReadOnly(t *testing.T) {
+func TestFallbackPrompt(t *testing.T) {
 	e := &Engine{Tools: &fakeTools{}, Prompt: fakePrompt{err: errors.New("missing")}}
 	if e.SystemPrompt(context.Background()) != FallbackPrompt {
 		t.Fatal("want fallback prompt when x-ray prompt is missing")
 	}
-	for _, name := range []string{"remember", "forget", "update_code_graph", "close_issue"} {
-		out := e.CallTool(context.Background(), name, nil)
-		if _, ok := out["error"]; !ok {
-			t.Fatalf("%s must be rejected, got %v", name, out)
-		}
+}
+
+// Which upstream tools are allowed is decided by the tool runner
+// (--mcp-allow-tools in the gateway); chat hands every other name to it.
+type gatedTools struct{ fakeTools }
+
+func (g *gatedTools) Call(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
+	if name != "xray_remember" {
+		return nil, errors.New("tool not allowed")
+	}
+	return g.fakeTools.Call(ctx, name, args)
+}
+
+func TestUnknownToolGoesToToolRunner(t *testing.T) {
+	g := &gatedTools{}
+	e := &Engine{Tools: g}
+	if out := e.CallTool(context.Background(), "xray_forget", nil); out["error"] == nil {
+		t.Fatalf("runner rejection must surface, got %v", out)
+	}
+	if out := e.CallTool(context.Background(), "xray_remember", nil); out["error"] != nil || len(g.calls) != 1 {
+		t.Fatalf("allowed tool must reach the runner, got %v calls=%v", out, g.calls)
+	}
+	if out := (&Engine{}).CallTool(context.Background(), "xray_remember", nil); out["error"] == nil {
+		t.Fatal("no tool runner must be an error")
 	}
 }
 

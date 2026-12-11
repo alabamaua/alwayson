@@ -38,6 +38,7 @@ type Config struct {
 	ClaudeModel       string
 	MCPServers        []MCPServer
 	MCPHeaders        []MCPHeader
+	MCPAllowTools     []MCPToolAllow
 	MCPListen         string
 	GitHubOwners      string
 	EventsBuffer      int
@@ -200,6 +201,8 @@ func (c *Config) AddFlags(fs *flag.FlagSet) {
 		"Extra HTTP header for an upstream MCP server, repeatable. Format name:Key=Value. A bearer token can also come from MCP_<NAME>_TOKEN.")
 	fs.StringVar(&c.GitHubOwners, "github-owner", c.GitHubOwners,
 		"Comma-separated GitHub owners (orgs or users) that a github/gh --mcp-server may read, for example to find the source of a container image. Calls naming another owner are refused. Empty allows any owner the token can see.")
+	fs.Var((*mcpToolAllowList)(&c.MCPAllowTools), "mcp-allow-tools",
+		"Limit which tools of an upstream MCP server chat, voice and reflection may use, repeatable. Format server=tool,tool,prefix_* (names as the server reports them, * wildcards allowed, bare * means all). A server without this flag exposes all its tools.")
 	fs.StringVar(&c.MCPListen, "mcp-listen", c.MCPListen,
 		"Listen address for the alwayson MCP server (Streamable HTTP at /mcp). Empty (default) disables it. Example: :8090.")
 	fs.IntVar(&c.EventsBuffer, "events-buffer", c.EventsBuffer,
@@ -271,13 +274,13 @@ func (c *Config) AddFlags(fs *flag.FlagSet) {
 	fs.BoolVar(&c.UI, "ui", c.UI,
 		"Serve the web UI (service graph, events, issues, health, chat, voice) at / on the --mcp-listen server. On by default; needs --mcp-listen.")
 	fs.StringVar(&c.ChatModel, "chat-model", c.ChatModel,
-		"Gemini model for the UI chat (Models.GenerateContent with read-only tools). Default gemini-3-flash-preview (Gemini 3 Flash).")
+		"Gemini model for the UI chat (Models.GenerateContent with tool calling). Default gemini-3-flash-preview (Gemini 3 Flash).")
 	fs.DurationVar(&c.ChatTimeout, "chat-timeout", c.ChatTimeout,
 		"Timeout for one chat model turn (default 2m). A whole chat request gets twice that.")
 	fs.StringVar(&c.ChatPromptKey, "chat-prompt-key", c.ChatPromptKey,
 		"Name of the chat/voice system prompt in x-ray memory: type=prompt, memory_key=prompt:<key> in --xray-memory-map. Default chat-system-prompt. If missing, a short built-in prompt is used.")
 	fs.StringVar(&c.ChatPromptSeed, "chat-prompt-seed", c.ChatPromptSeed,
-		"Local file to seed the chat system prompt into x-ray memory once, only if missing. Example: docs/chat-system-prompt.md.")
+		"Local file that is the chat system prompt. On every start it is saved into x-ray memory under --chat-prompt-key, replacing the stored note when the text changed (unchanged text is skipped). Example: docs/chat-system-prompt.md.")
 	fs.StringVar(&c.VoiceModel, "voice-model", c.VoiceModel,
 		"Gemini Live model for UI voice. Empty (default) uses --gemini-live-model (gemini-3.8-live).")
 	fs.Var((*stringList)(&c.ModelLimits), "model-limit",
@@ -424,7 +427,38 @@ func (c *Config) Validate() error {
 		}
 		seen[s.Name] = struct{}{}
 	}
+	allowSeen := make(map[string]struct{}, len(c.MCPAllowTools))
+	for _, a := range c.MCPAllowTools {
+		key := strings.ToLower(a.Server)
+		known := false
+		for _, s := range c.MCPServers {
+			if strings.EqualFold(s.Name, a.Server) {
+				known = true
+				break
+			}
+		}
+		if !known {
+			return fmt.Errorf("--mcp-allow-tools server %q is not a configured --mcp-server", a.Server)
+		}
+		if _, dup := allowSeen[key]; dup {
+			return fmt.Errorf("duplicate --mcp-allow-tools for server %q (list all tools in one flag)", a.Server)
+		}
+		allowSeen[key] = struct{}{}
+	}
 	return nil
+}
+
+// AllowToolsFor returns the --mcp-allow-tools patterns keyed by lower-cased
+// server name. A server missing from the map exposes all its tools.
+func (c Config) AllowToolsFor() map[string][]string {
+	if len(c.MCPAllowTools) == 0 {
+		return nil
+	}
+	out := make(map[string][]string, len(c.MCPAllowTools))
+	for _, a := range c.MCPAllowTools {
+		out[strings.ToLower(a.Server)] = append([]string(nil), a.Tools...)
+	}
+	return out
 }
 
 // ParseLogLevel accepts the levels advertised in --log-level help.

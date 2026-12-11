@@ -281,7 +281,7 @@ func run() error {
 		sources.Health = health
 	}
 	tools := mcpserver.NewGateway(mcpserver.NewInternal(sources, log), mcpMgr, mcpserver.GatewayOptions{
-		Skip:        []string{xrayName},
+		AllowTools:  cfg.AllowToolsFor(),
 		AllowOwners: cfg.GitHubOwnerList(),
 		KubeContext: cluster.Context,
 		Log:         log,
@@ -369,9 +369,6 @@ func newUI(ctx context.Context, cfg config.Config, log zerolog.Logger, gem *gemi
 func seedChatPrompt(ctx context.Context, cfg config.Config, log zerolog.Logger, xr *xray.Client, loader *prompt.Loader) {
 	lctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if _, err := loader.Load(lctx); !errors.Is(err, prompt.ErrMissing) {
-		return
-	}
 	b, err := os.ReadFile(cfg.ChatPromptSeed)
 	if err != nil {
 		log.Warn().Err(err).Str("component", "ui").Msg("--chat-prompt-seed: read failed")
@@ -381,7 +378,7 @@ func seedChatPrompt(ctx context.Context, cfg config.Config, log zerolog.Logger, 
 		log.Warn().Err(err).Str("component", "ui").Msg("seeding chat system prompt failed")
 		return
 	}
-	log.Info().Str("component", "ui").Str("prompt_key", cfg.ChatPromptKey).Str("file", cfg.ChatPromptSeed).Str("memory_map", xr.MemoryMap()).Msg("seeded chat system prompt into x-ray memory")
+	log.Info().Str("component", "ui").Str("prompt_key", cfg.ChatPromptKey).Str("file", cfg.ChatPromptSeed).Str("memory_map", xr.MemoryMap()).Msg("synced chat system prompt into x-ray memory")
 }
 
 // newLLM builds the model backend for one component (reflection or chat):
