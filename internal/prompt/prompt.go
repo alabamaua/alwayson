@@ -149,8 +149,10 @@ func (p *Loader) fetch(ctx context.Context) (string, string, error) {
 }
 
 // Seed saves text as a system prompt (type=prompt, workspace=global,
-// memory_key=prompt:<key>, ttl never). Call it only when Load returned
-// ErrMissing, so an existing prompt is never overwritten.
+// memory_key=prompt:<key>, ttl never). It goes through the lookup-before-save
+// path: a stored note with the same key is replaced when the text changed
+// and left alone when it did not. Callers that must never overwrite an
+// existing prompt call it only when Load returned ErrMissing.
 func Seed(ctx context.Context, mem Writer, key, text string) error {
 	text = strings.TrimSpace(text)
 	if text == "" {

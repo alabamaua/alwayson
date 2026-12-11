@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"strings"
 	"unicode"
 
@@ -24,6 +25,13 @@ type MCPHeader struct {
 	Server string
 	Key    string
 	Value  string
+}
+
+// MCPToolAllow is one --mcp-allow-tools value: server=tool,tool,prefix_*
+// Only the listed upstream tools of that server are offered to models.
+type MCPToolAllow struct {
+	Server string
+	Tools  []string // exact names or path.Match patterns such as pods_*
 }
 
 type mcpServerList []MCPServer
@@ -62,6 +70,51 @@ func (l *mcpHeaderList) Set(v string) error {
 	}
 	*l = append(*l, h)
 	return nil
+}
+
+type mcpToolAllowList []MCPToolAllow
+
+func (l *mcpToolAllowList) String() string {
+	parts := make([]string, 0, len(*l))
+	for _, a := range *l {
+		parts = append(parts, a.Server+"="+strings.Join(a.Tools, ","))
+	}
+	return strings.Join(parts, ";")
+}
+
+func (l *mcpToolAllowList) Set(v string) error {
+	a, err := ParseMCPToolAllow(v)
+	if err != nil {
+		return err
+	}
+	*l = append(*l, a)
+	return nil
+}
+
+// ParseMCPToolAllow parses server=tool,tool,prefix_*. A bare * allows every
+// tool of the server.
+func ParseMCPToolAllow(s string) (MCPToolAllow, error) {
+	s = strings.TrimSpace(s)
+	server, rest, ok := strings.Cut(s, "=")
+	server = strings.TrimSpace(server)
+	if !ok || server == "" || strings.ContainsAny(server, " \t") {
+		return MCPToolAllow{}, fmt.Errorf("invalid --mcp-allow-tools %q (want server=tool,tool,prefix_*)", s)
+	}
+	var tools []string
+	for _, t := range strings.Split(rest, ",") {
+		t = strings.TrimSpace(t)
+		if t == "" {
+			continue
+		}
+		if _, err := path.Match(t, ""); err != nil {
+			return MCPToolAllow{}, fmt.Errorf("invalid --mcp-allow-tools pattern %q: %w", t, err)
+		}
+		tools = append(tools, t)
+	}
+	if len(tools) == 0 {
+		return MCPToolAllow{}, fmt.Errorf("invalid --mcp-allow-tools %q (no tool names)", s)
+	}
+	return MCPToolAllow{Server: server, Tools: tools}, nil
 }
 
 // ParseMCPServer parses name=url or name=cmd:command args...

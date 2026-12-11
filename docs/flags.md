@@ -12,9 +12,9 @@ Environment variables used by some flags (set them in the shell, never in the re
 | Flag | Default | Description |
 | --- | --- | --- |
 | `--burst` | `100` | Burst size for API server rate limiting. |
-| `--chat-model` | `gemini-3-flash-preview` | Gemini model for the UI chat (Models.GenerateContent with read-only tools). Default gemini-3-flash-preview (Gemini 3 Flash). |
+| `--chat-model` | `gemini-3-flash-preview` | Gemini model for the UI chat (Models.GenerateContent with tool calling). Default gemini-3-flash-preview (Gemini 3 Flash). |
 | `--chat-prompt-key` | `chat-system-prompt` | Name of the chat/voice system prompt in x-ray memory: type=prompt, memory_key=prompt:<key> in --xray-memory-map. Default chat-system-prompt. If missing, a short built-in prompt is used. |
-| `--chat-prompt-seed` | (empty) | Local file to seed the chat system prompt into x-ray memory once, only if missing. Example: docs/chat-system-prompt.md. |
+| `--chat-prompt-seed` | (empty) | Local file that is the chat system prompt. On every start it is saved into x-ray memory under --chat-prompt-key, replacing the stored note when the text changed (unchanged text is skipped). Example: docs/chat-system-prompt.md. |
 | `--chat-timeout` | `2m0s` | Timeout for one chat model turn (default 2m). A whole chat request gets twice that. |
 | `--claude-bin` | `claude` | Path to the Claude Code CLI used by --llm=claude-cli (default claude). |
 | `--claude-model` | `sonnet` | Claude model for --llm=claude-cli (alias like sonnet, haiku, opus, or a full id). Used wherever --reflection-model/--chat-model name a Gemini model. Default sonnet. |
@@ -39,6 +39,7 @@ Environment variables used by some flags (set them in the shell, never in the re
 | `--log-format` | `console` | Log format: json or console. |
 | `--log-level` | `info` | Log level: trace, debug, info, warn, or error. |
 | `--master` | (empty) | Optional Kubernetes API server URL, overriding the value in the selected context. |
+| `--mcp-allow-tools` | (empty) | Limit which tools of an upstream MCP server chat, voice and reflection may use, repeatable. Format server=tool,tool,prefix_* (names as the server reports them, * wildcards allowed, bare * means all). A server without this flag exposes all its tools. |
 | `--mcp-header` | (empty) | Extra HTTP header for an upstream MCP server, repeatable. Format name:Key=Value. A bearer token can also come from MCP_<NAME>_TOKEN. |
 | `--mcp-listen` | (empty) | Listen address for the alwayson MCP server (Streamable HTTP at /mcp). Empty (default) disables it. Example: :8090. |
 | `--mcp-server` | (empty) | Upstream MCP server to call, repeatable. Format name=url (Streamable HTTP) or name=cmd:command args (stdio). A URL with an empty path gets /mcp appended. |
@@ -80,4 +81,4 @@ Environment variables used by some flags (set them in the shell, never in the re
 | `--xray-memory-map` | `session` | x-ray map used to look up saved history before remember (search_graph map, default session). recall does not send map. Service details still use --xray-map. |
 | `--xray-server` | `xray` | Name of the --mcp-server that exposes x-ray tools (search_graph, remember, recall, ...). Default xray. The ingest pipeline is enabled only when this name is configured as an --mcp-server. |
 
-`0` on a usage cap means unlimited. `--model-limit` and `--model-price` are repeatable. `--mcp-server` and `--mcp-header` are repeatable.
+`0` on a usage cap means unlimited. `--model-limit` and `--model-price` are repeatable. `--mcp-server`, `--mcp-header` and `--mcp-allow-tools` are repeatable.

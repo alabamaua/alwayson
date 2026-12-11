@@ -475,6 +475,44 @@ func TestRisksPredictionAloneNotConfirmed(t *testing.T) {
 	}
 }
 
+func TestLastTurnForcesSubmit(t *testing.T) {
+	explore := func() LLMResponse {
+		return LLMResponse{Calls: []ToolCall{{ID: "x", Name: "get_issues", Args: map[string]any{"status": "open"}}}}
+	}
+	mem := withPrompt(&fakeMemory{})
+	e := newEnv(t, Config{MaxTurns: 3}, mem,
+		explore(), explore(),
+		submit(map[string]any{"health_summary": "One open issue on api."}),
+	)
+	if _, err := e.r.RunPass(context.Background(), "ws1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.llm.reqs) != 3 {
+		t.Fatalf("llm calls = %d, want 3", len(e.llm.reqs))
+	}
+	for i, req := range e.llm.reqs {
+		want := ""
+		if i == 2 {
+			want = toolSubmit
+		}
+		if req.ForceTool != want {
+			t.Fatalf("turn %d ForceTool = %q, want %q", i, req.ForceTool, want)
+		}
+	}
+}
+
+func TestOutOfTurnsErrorReportsCounts(t *testing.T) {
+	mem := withPrompt(&fakeMemory{})
+	e := newEnv(t, Config{MaxTurns: 2}, mem,
+		LLMResponse{Calls: []ToolCall{{ID: "x", Name: "get_issues"}}},
+		LLMResponse{Calls: []ToolCall{{ID: "y", Name: "get_issues"}}},
+	)
+	_, err := e.r.RunPass(context.Background(), "ws1", "")
+	if err == nil || !strings.Contains(err.Error(), "no submit_reflection call (model turns 2/2, tool calls 2)") {
+		t.Fatalf("got %v", err)
+	}
+}
+
 func TestToolLoopCallsInternalTools(t *testing.T) {
 	mem := withPrompt(&fakeMemory{})
 	e := newEnv(t, Config{}, mem,

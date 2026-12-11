@@ -345,3 +345,46 @@ func TestUsageFlags(t *testing.T) {
 		t.Fatal("want invalid --model-limit")
 	}
 }
+
+func TestMCPAllowToolsFlag(t *testing.T) {
+	c := Default()
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+	c.AddFlags(fs)
+	args := []string{
+		"--mcp-server=xray=http://127.0.0.1:8084",
+		"--mcp-server=k8s=http://127.0.0.1:8085",
+		"--mcp-allow-tools=xray=recall, remember",
+		"--mcp-allow-tools=k8s=pods_*,resources_list",
+	}
+	if err := fs.Parse(args); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	got := c.AllowToolsFor()
+	if len(got["xray"]) != 2 || got["xray"][1] != "remember" || len(got["k8s"]) != 2 || got["k8s"][0] != "pods_*" {
+		t.Fatalf("AllowToolsFor = %v", got)
+	}
+	if Default().AllowToolsFor() != nil {
+		t.Fatal("no flag must mean no restriction (nil map)")
+	}
+}
+
+func TestMCPAllowToolsRejectsBadValues(t *testing.T) {
+	for _, v := range []string{"", "xray", "xray=", "xray=,", "=recall", "x ray=recall", "xray=[bad"} {
+		if _, err := ParseMCPToolAllow(v); err == nil {
+			t.Errorf("ParseMCPToolAllow(%q) must fail", v)
+		}
+	}
+	c := Default()
+	c.MCPServers = []MCPServer{{Name: "xray", URL: "http://127.0.0.1:8084/mcp"}}
+	c.MCPAllowTools = []MCPToolAllow{{Server: "nope", Tools: []string{"a"}}}
+	if err := c.Validate(); err == nil {
+		t.Fatal("unknown server must fail")
+	}
+	c.MCPAllowTools = []MCPToolAllow{{Server: "xray", Tools: []string{"a"}}, {Server: "XRAY", Tools: []string{"b"}}}
+	if err := c.Validate(); err == nil {
+		t.Fatal("duplicate server must fail")
+	}
+}
