@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/rs/zerolog"
 	"github.com/triageagent-dev/alwayson/internal/analyzer"
 	"github.com/triageagent-dev/alwayson/internal/chat"
@@ -153,13 +154,24 @@ func run() error {
 	xrayConfigured := cfg.XRayConfigured()
 	xrayConnected := mcpMgr != nil && mcpMgr.HasServer(xrayName)
 	// llmOn: a model backend for decisions, reflection and chat exists —
-	// Gemini (--gemini) or the local Claude Code CLI (--llm=claude-cli).
-	llmOn := cfg.ClaudeCLI() || (cfg.Gemini && gem != nil)
+	// Gemini (--gemini), the Claude Messages API (--llm=anthropic) or the
+	// local Claude Code CLI (--llm=claude-cli).
+	llmOn := cfg.Claude() || (cfg.Gemini && gem != nil)
+	var anthropicClient *anthropic.Client
+	if cfg.AnthropicAPI() {
+		c := anthropic.NewClient() // ANTHROPIC_API_KEY
+		anthropicClient = &c
+		log.Info().Str("llm", "anthropic").Str("model", llm.Anthropic{Model: cfg.ClaudeModel}.ResolveModel("")).Msg("decisions, reflection and chat use the Claude Messages API")
+	} else if cfg.ClaudeCLI() {
+		log.Info().Str("llm", "claude-cli").Str("bin", cfg.ClaudeBin).Str("model", cfg.ClaudeModel).Msg("decisions, reflection and chat use the local Claude Code CLI")
+	}
 	var decisionCLI *llm.ClaudeCLI
+	var decisionAPI *llm.Anthropic
 	decisionsOn := cfg.DecisionsSeverity && llmOn
 	if decisionsOn && cfg.ClaudeCLI() {
 		decisionCLI = &llm.ClaudeCLI{Bin: cfg.ClaudeBin, Model: cfg.ClaudeModel, Timeout: cfg.DecisionTimeout, Log: log, Name: "decision"}
-		log.Info().Str("llm", "claude-cli").Str("bin", cfg.ClaudeBin).Str("model", cfg.ClaudeModel).Msg("decisions, reflection and chat use the local Claude Code CLI")
+	} else if decisionsOn && cfg.AnthropicAPI() {
+		decisionAPI = &llm.Anthropic{Client: anthropicClient, Model: cfg.ClaudeModel, Timeout: cfg.DecisionTimeout, Log: log, Name: "decision"}
 	} else if decisionsOn {
 		if err := gem.DecisionsAvailable(); err != nil {
 			log.Warn().Err(err).Str("backend", gem.BackendName()).Str("model", gem.Models().Decision).
@@ -188,7 +200,7 @@ func run() error {
 
 	reflectionOn := cfg.Reflection && pipelineOn && llmOn
 	if cfg.Reflection && !reflectionOn {
-		log.Info().Bool("pipeline", pipelineOn).Bool("gemini", cfg.Gemini).Str("llm", cfg.LLM).Msg("reflection needs a model (--gemini or --llm=claude-cli) and the x-ray pipeline; reflection off")
+		log.Info().Bool("pipeline", pipelineOn).Bool("gemini", cfg.Gemini).Str("llm", cfg.LLM).Msg("reflection needs a model (--gemini, --llm=anthropic or --llm=claude-cli) and the x-ray pipeline; reflection off")
 	}
 	var ruleStore *rules.Store
 	if reflectionOn && cfg.ReflectionRules {
@@ -205,10 +217,12 @@ func run() error {
 		var decider analyzer.Decider
 		if decisionsOn && decisionCLI != nil {
 			decider = &analyzer.LLMDecider{LLM: decisionCLI}
+		} else if decisionsOn && decisionAPI != nil {
+			decider = &analyzer.LLMDecider{LLM: decisionAPI}
 		} else if decisionsOn {
 			decider = &analyzer.GeminiDecider{Client: gem}
 		} else if cfg.DecisionsSeverity && !llmOn {
-			log.Info().Msg("decisions.severity is on but no model is enabled (--gemini or --llm=claude-cli); starting severity will be kept")
+			log.Info().Msg("decisions.severity is on but no model is enabled (--gemini, --llm=anthropic or --llm=claude-cli); starting severity will be kept")
 		}
 		an = analyzer.New(analyzer.Options{
 			Memory:            analyzer.Adapter{Client: xr},
@@ -268,6 +282,9 @@ func run() error {
 	if decisionCLI != nil {
 		decisionCLI.Tracker = tracker
 	}
+	if decisionAPI != nil {
+		decisionAPI.Tracker = tracker
+	}
 
 	sources := mcpserver.Sources{
 		Issues:   store,
@@ -287,7 +304,7 @@ func run() error {
 		Log:         log,
 	})
 	if reflectionOn {
-		if err := startReflection(ctx, cfg, log, newLLM(cfg, log, gem, tracker, "reflection", cfg.ReflectionCallTimeout), llmBackend(cfg, gem), xr, sources, store, evbuf, ruleStore, health, workspace, tools); err != nil {
+		if err := startReflection(ctx, cfg, log, newLLM(cfg, log, gem, anthropicClient, tracker, "reflection", cfg.ReflectionCallTimeout), llmBackend(cfg, gem), xr, sources, store, evbuf, ruleStore, health, workspace, tools); err != nil {
 			return err
 		}
 	}
@@ -296,7 +313,7 @@ func run() error {
 		info := version.Current(cluster.Context, cluster.Server)
 		srv := mcpserver.New(cfg.MCPListen, info, log, sources)
 		if cfg.UI {
-			srv.Handle("/", newUI(ctx, cfg, log, gem, xr, srv, sources, store, workspace, tracker, tools))
+			srv.Handle("/", newUI(ctx, cfg, log, gem, anthropicClient, xr, srv, sources, store, workspace, tracker, tools))
 		}
 		if err := srv.Start(ctx); err != nil {
 			return fmt.Errorf("mcp listen %s: %w", cfg.MCPListen, err)
@@ -322,7 +339,7 @@ func run() error {
 // newUI builds the web UI handler: JSON views over the in-process MCP tools,
 // chat on --chat-model and voice on the Live model (both need --gemini), with
 // the chat/voice system prompt from x-ray memory.
-func newUI(ctx context.Context, cfg config.Config, log zerolog.Logger, gem *gemini.Client, xr *xray.Client,
+func newUI(ctx context.Context, cfg config.Config, log zerolog.Logger, gem *gemini.Client, anthropicClient *anthropic.Client, xr *xray.Client,
 	srv *mcpserver.Server, sources mcpserver.Sources, store *issue.Store, workspace string, tracker *usage.Tracker, tools mcpserver.ToolRunner) http.Handler {
 	if tools == nil {
 		tools = srv.Internal()
@@ -351,8 +368,8 @@ func newUI(ctx context.Context, cfg config.Config, log zerolog.Logger, gem *gemi
 			seedChatPrompt(ctx, cfg, log, xr, loader)
 		}
 	}
-	if cfg.ClaudeCLI() || (cfg.Gemini && gem != nil) {
-		engine.LLM = newLLM(cfg, log, gem, tracker, "chat", cfg.ChatTimeout)
+	if cfg.Claude() || (cfg.Gemini && gem != nil) {
+		engine.LLM = newLLM(cfg, log, gem, anthropicClient, tracker, "chat", cfg.ChatTimeout)
 	}
 	opts.Chat = engine // without a model: tools for the views; chat reports disabled
 	if cfg.Gemini && gem != nil {
@@ -382,18 +399,25 @@ func seedChatPrompt(ctx context.Context, cfg config.Config, log zerolog.Logger, 
 }
 
 // newLLM builds the model backend for one component (reflection or chat):
-// the local Claude Code CLI with --llm=claude-cli, otherwise Gemini.
-func newLLM(cfg config.Config, log zerolog.Logger, gem *gemini.Client, tracker *usage.Tracker, name string, timeout time.Duration) llm.LLM {
+// the Claude Messages API with --llm=anthropic, the local Claude Code CLI with
+// --llm=claude-cli, otherwise Gemini.
+func newLLM(cfg config.Config, log zerolog.Logger, gem *gemini.Client, ac *anthropic.Client, tracker *usage.Tracker, name string, timeout time.Duration) llm.LLM {
+	if cfg.AnthropicAPI() {
+		return llm.Anthropic{Client: ac, Model: cfg.ClaudeModel, Timeout: timeout, Tracker: tracker, Log: log, Name: name}
+	}
 	if cfg.ClaudeCLI() {
 		return llm.ClaudeCLI{Bin: cfg.ClaudeBin, Model: cfg.ClaudeModel, Timeout: timeout, Tracker: tracker, Log: log, Name: name}
 	}
 	return llm.Gemini{Client: gem, Timeout: timeout, Log: log, Name: name}
 }
 
-// effectiveModel is the model a component really uses: with --llm=claude-cli
+// effectiveModel is the model a component really uses: with a Claude backend
 // a Gemini default (e.g. --chat-model) resolves to --claude-model, so the UI,
 // logs and usage show the model that runs.
 func effectiveModel(cfg config.Config, m string) string {
+	if cfg.AnthropicAPI() {
+		return llm.Anthropic{Model: cfg.ClaudeModel}.ResolveModel(m)
+	}
 	if cfg.ClaudeCLI() {
 		return llm.ClaudeCLI{Model: cfg.ClaudeModel}.ResolveModel(m)
 	}
@@ -402,6 +426,9 @@ func effectiveModel(cfg config.Config, m string) string {
 
 // llmBackend names the model backend for logs.
 func llmBackend(cfg config.Config, gem *gemini.Client) string {
+	if cfg.AnthropicAPI() {
+		return "anthropic"
+	}
 	if cfg.ClaudeCLI() {
 		return "claude-cli"
 	}

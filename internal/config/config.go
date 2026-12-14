@@ -31,8 +31,9 @@ type Config struct {
 	GeminiLiveModel     string
 	GeminiTimeout       time.Duration
 
-	// LLM picks the backend for decisions, reflection and chat: gemini or
-	// claude-cli (the local Claude Code CLI, for testing).
+	// LLM picks the backend for decisions, reflection and chat: gemini,
+	// anthropic (the Claude Messages API, ANTHROPIC_API_KEY) or claude-cli
+	// (the local Claude Code CLI, for testing).
 	LLM               string
 	ClaudeBin         string
 	ClaudeModel       string
@@ -188,11 +189,11 @@ func (c *Config) AddFlags(fs *flag.FlagSet) {
 	fs.DurationVar(&c.GeminiTimeout, "gemini-timeout", c.GeminiTimeout,
 		"Timeout for each Gemini request (default 30s).")
 	fs.StringVar(&c.LLM, "llm", c.LLM,
-		"Model backend for decisions, reflection and chat: gemini (default; needs --gemini) or claude-cli (runs the local Claude Code CLI with its own login, for testing; no --gemini needed). Voice always needs --gemini.")
+		"Model backend for decisions, reflection and chat: gemini (default; needs --gemini), anthropic (the Claude Messages API with ANTHROPIC_API_KEY; no --gemini needed) or claude-cli (runs the local Claude Code CLI with its own login, for testing). Voice always needs --gemini.")
 	fs.StringVar(&c.ClaudeBin, "claude-bin", c.ClaudeBin,
 		"Path to the Claude Code CLI used by --llm=claude-cli (default claude).")
 	fs.StringVar(&c.ClaudeModel, "claude-model", c.ClaudeModel,
-		"Claude model for --llm=claude-cli (alias like sonnet, haiku, opus, or a full id). Used wherever --reflection-model/--chat-model name a Gemini model. Default sonnet.")
+		"Claude model for --llm=anthropic or --llm=claude-cli (alias like sonnet, haiku, opus, or a full id). Used wherever --reflection-model/--chat-model name a Gemini model. Default sonnet.")
 	fs.Var((*mcpServerList)(&c.MCPServers), "mcp-server",
 		"Upstream MCP server to call, repeatable. Format name=url (Streamable HTTP) or name=cmd:command args (stdio). A URL with an empty path gets /mcp appended.")
 	fs.Var((*mcpHeaderList)(&c.MCPHeaders), "mcp-header",
@@ -296,6 +297,16 @@ func (c Config) ClaudeCLI() bool {
 	return strings.EqualFold(strings.TrimSpace(c.LLM), "claude-cli")
 }
 
+// AnthropicAPI reports whether --llm=anthropic.
+func (c Config) AnthropicAPI() bool {
+	return strings.EqualFold(strings.TrimSpace(c.LLM), "anthropic")
+}
+
+// Claude reports whether a Claude backend is selected (anthropic or claude-cli).
+func (c Config) Claude() bool {
+	return c.ClaudeCLI() || c.AnthropicAPI()
+}
+
 // stringList is a repeatable string flag.
 type stringList []string
 
@@ -347,9 +358,9 @@ func (c *Config) Validate() error {
 	switch c.LLM = strings.ToLower(strings.TrimSpace(c.LLM)); c.LLM {
 	case "":
 		c.LLM = "gemini"
-	case "gemini", "claude-cli":
+	case "gemini", "anthropic", "claude-cli":
 	default:
-		return fmt.Errorf("invalid --llm %q (want gemini or claude-cli)", c.LLM)
+		return fmt.Errorf("invalid --llm %q (want gemini, anthropic or claude-cli)", c.LLM)
 	}
 	if c.GeminiTimeout < 0 {
 		return fmt.Errorf("invalid --gemini-timeout %s (must be >= 0)", c.GeminiTimeout)
