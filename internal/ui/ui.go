@@ -107,6 +107,8 @@ func Handler(o Options) http.Handler {
 	mux.HandleFunc("GET /api/dependencies", o.tool("get_dependencies"))
 	mux.HandleFunc("GET /api/graph", o.graph)
 	mux.HandleFunc("GET /api/usage", o.usage)
+	mux.HandleFunc("GET /api/tasks", o.tool("list_scheduled_tasks"))
+	mux.HandleFunc("GET /api/actors", o.tool("list_actors"))
 	mux.HandleFunc("POST /api/chat", o.chat)
 	mux.HandleFunc("GET /api/voice", o.voice)
 	return mux

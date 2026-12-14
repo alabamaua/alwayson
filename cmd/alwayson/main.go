@@ -14,6 +14,7 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/rs/zerolog"
+	"github.com/triageagent-dev/alwayson/internal/actors"
 	"github.com/triageagent-dev/alwayson/internal/analyzer"
 	"github.com/triageagent-dev/alwayson/internal/chat"
 	"github.com/triageagent-dev/alwayson/internal/config"
@@ -29,6 +30,7 @@ import (
 	"github.com/triageagent-dev/alwayson/internal/prompt"
 	"github.com/triageagent-dev/alwayson/internal/reflection"
 	"github.com/triageagent-dev/alwayson/internal/rules"
+	"github.com/triageagent-dev/alwayson/internal/scheduler"
 	"github.com/triageagent-dev/alwayson/internal/ui"
 	"github.com/triageagent-dev/alwayson/internal/usage"
 	"github.com/triageagent-dev/alwayson/internal/version"
@@ -309,11 +311,15 @@ func run() error {
 		}
 	}
 
+	// Chat gets the reflection tools plus actor management and the
+	// scheduler; reflection keeps the base set.
+	chatTools := startAgentTools(ctx, cfg, log, gem, anthropicClient, xr, tracker, workspace, tools)
+
 	if cfg.MCPListen != "" {
 		info := version.Current(cluster.Context, cluster.Server)
 		srv := mcpserver.New(cfg.MCPListen, info, log, sources)
 		if cfg.UI {
-			srv.Handle("/", newUI(ctx, cfg, log, gem, anthropicClient, xr, srv, sources, store, workspace, tracker, tools))
+			srv.Handle("/", newUI(ctx, cfg, log, gem, anthropicClient, xr, srv, sources, store, workspace, tracker, chatTools))
 		}
 		if err := srv.Start(ctx); err != nil {
 			return fmt.Errorf("mcp listen %s: %w", cfg.MCPListen, err)
@@ -534,4 +540,51 @@ func startReflection(ctx context.Context, cfg config.Config, log zerolog.Logger,
 	store.OnChange(runner.NotifyIssueChange)
 	runner.Start(ctx)
 	return nil
+}
+
+// startAgentTools builds actor management (--actor-server) and starts the job
+// scheduler (--scheduler, needs a model), and returns base plus their chat
+// tools. Scheduled jobs run on base plus read-only actor tools, so a job
+// cannot schedule jobs or change actors.
+func startAgentTools(ctx context.Context, cfg config.Config, log zerolog.Logger, gem *gemini.Client, anthropicClient *anthropic.Client,
+	xr *xray.Client, tracker *usage.Tracker, workspace string, base mcpserver.ToolRunner) mcpserver.ToolRunner {
+	var extras []mcpserver.ToolRunner
+	var jobExtras []mcpserver.ToolRunner
+	if cfg.ActorServer != "" {
+		m := actors.New(actors.ExecRunner{Bin: cfg.ActorBin, Server: cfg.ActorServer}, actors.Options{Actions: cfg.ActorActions, Self: cfg.ActorSelf})
+		extras = append(extras, actors.Tools{M: m})
+		jobExtras = append(jobExtras, actors.Tools{M: m, ReadOnly: true})
+		log.Info().Str("component", "actors").Str("server", cfg.ActorServer).Bool("actions", cfg.ActorActions).Str("self", cfg.ActorSelf).Msg("actor management enabled")
+	}
+	modelOn := cfg.Claude() || (cfg.Gemini && gem != nil)
+	if !cfg.Scheduler || !modelOn {
+		if cfg.Scheduler {
+			log.Info().Str("component", "scheduler").Msg("scheduler off: no model backend (--gemini or --llm)")
+		}
+		return mcpserver.WithExtra(base, extras...)
+	}
+	engine := &chat.Engine{
+		LLM:          newLLM(cfg, log, gem, anthropicClient, tracker, "scheduler", cfg.ChatTimeout),
+		Model:        effectiveModel(cfg, cfg.ChatModel),
+		Tools:        mcpserver.WithExtra(base, jobExtras...),
+		MaxToolCalls: 16,
+		MaxTurns:     10,
+		Log:          log,
+	}
+	var mem scheduler.Memory
+	if xr != nil {
+		mem = xr
+		engine.Memory = xr
+		engine.Prompt = &prompt.Loader{Mem: xr, Key: cfg.ChatPromptKey, TTL: cfg.ReflectionPromptTTL, Log: log}
+	}
+	sched := scheduler.New(scheduler.ChatExecutor{Engine: engine}, mem, scheduler.Options{Workspace: workspace, MaxJobs: cfg.SchedulerMaxJobs, Log: log})
+	lctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	if err := sched.Load(lctx); err != nil {
+		log.Warn().Err(err).Str("component", "scheduler").Msg("loading scheduled jobs from x-ray failed")
+	}
+	cancel()
+	sched.Start(ctx)
+	log.Info().Str("component", "scheduler").Bool("persist", mem != nil).Int("max_jobs", cfg.SchedulerMaxJobs).Msg("scheduler started")
+	extras = append(extras, scheduler.Tools{S: sched})
+	return mcpserver.WithExtra(base, extras...)
 }

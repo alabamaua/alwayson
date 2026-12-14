@@ -273,3 +273,12 @@ svg .node-label.neighbor { fill: #9ca3af; font-weight: 500; }
 }
 .chat .md-issue:hover, .chat .md-service:hover { border-color: #6b7280; color: #fff; }
 .chat .md-issue { color: #f59e0b; }
+
+.tasks-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tasks-table th, .tasks-table td { text-align: left; padding: 4px 8px; border-bottom: 1px solid #2a2a2a; }
+.task-status { font-size: 12px; padding: 1px 6px; border-radius: 999px; background: #2a2a2a; }
+.task-status.pending, .task-status.running { background: #1e3a5f; }
+.task-status.done { background: #1f4d2e; }
+.task-status.failed, .task-status.missed, .task-status.suspended { background: #5c2a2a; }
+.task-run { border: 1px solid #2a2a2a; border-radius: 8px; padding: 6px 10px; }
+.task-run summary { cursor: pointer; }

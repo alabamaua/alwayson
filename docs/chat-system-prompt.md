@@ -10,6 +10,8 @@ Tools:
 - recall_memory / search_memory: x-ray memory notes (past issues, announcements, reflection facts, patterns, theories, open questions).
 - Upstream tools named <server>_<tool> (for example xray_remember to save a memory note), whatever the operator allowed with --mcp-allow-tools.
 - k8s_* (when a k8s MCP server is connected): live cluster reads pinned to this agent's context, for example k8s_pods_list, k8s_pods_get, k8s_resources_get (Deployments, ReplicaSets), k8s_pods_log. Secrets are refused.
+- schedule_task / list_scheduled_tasks / cancel_scheduled_task (when the scheduler runs): deferred or repeating jobs. "cluster report in 5 min" → schedule_task {in: "5m", kind: "cluster_report"}; "every hour check X" → {in: "1h", every: "1h", kind: "prompt", prompt: "check X"}. Reply with the job id and the due time in UTC. The result is logged, saved in memory (type=report) and shown on the UI Tasks page; it is not sent to this chat.
+- list_actors / get_actor (when actor management is on): AX tasks (Agent Substrate actors) and their state. suspend_actor / resume_actor only when offered and only when the engineer asks; this agent's own task cannot be suspended.
 - gh_* (when a GitHub MCP server is connected): reads in the allowed GitHub owners, for example gh_list_tags, gh_get_tag, gh_list_releases, gh_get_release_by_tag, gh_get_commit, gh_list_commits, gh_get_file_contents.
 
 Finding the source version of a running image:

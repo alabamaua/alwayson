@@ -12,6 +12,10 @@ Environment variables used by some flags (set them in the shell, never in the re
 
 | Flag | Default | Description |
 | --- | --- | --- |
+| `--actor-actions` | `false` | Also offer suspend_actor and resume_actor to chat. Off by default. Scheduled jobs never get them. |
+| `--actor-bin` | `ax` | Path to the ax CLI used for actor management (default ax). |
+| `--actor-self` | `alwayson` | This agent's own AX task name, which suspend_actor refuses (default alwayson). |
+| `--actor-server` | (empty) | ax-server URL (AX_SERVER) for actor management: chat tools list_actors and get_actor over AX tasks (Agent Substrate actors). Empty (default) turns actor tools off. |
 | `--burst` | `100` | Burst size for API server rate limiting. |
 | `--chat-model` | `gemini-3-flash-preview` | Gemini model for the UI chat (Models.GenerateContent with tool calling). Default gemini-3-flash-preview (Gemini 3 Flash). |
 | `--chat-prompt-key` | `chat-system-prompt` | Name of the chat/voice system prompt in x-ray memory: type=prompt, memory_key=prompt:<key> in --xray-memory-map. Default chat-system-prompt. If missing, a short built-in prompt is used. |
@@ -71,6 +75,8 @@ Environment variables used by some flags (set them in the shell, never in the re
 | `--reflection-stale-after` | `6h0m0s` | A health summary older than this is out of date and needs review. Default 6h. |
 | `--reflection-timeout` | `5m0s` | Timeout for one whole reflection pass (all model turns and tool calls). Default 5m. |
 | `--resync` | (empty) | Informer resync period. 0 disables periodic resync (default). |
+| `--scheduler` | `true` | Run scheduled agent jobs (chat tools schedule_task, list_scheduled_tasks, cancel_scheduled_task; UI Tasks page). Needs a model backend; jobs are saved in x-ray memory (type=scheduled_task) and reloaded on start. On by default. |
+| `--scheduler-max-jobs` | `20` | Maximum pending scheduled jobs (default 20). |
 | `--skip-info` | `true` | Skip logging events that would be written at info level (Normal event adds). Warning events and controller lifecycle logs are still written. Normal update/delete logs stay at debug and still follow --log-level. |
 | `--threshold-critical` | `0.5` | Blast-radius lower bound for a critical issue (default 0.5, inclusive). |
 | `--threshold-warning` | `0.2` | Blast-radius lower bound for a warning issue (default 0.2). Blast in [warning, critical) opens a warning issue; below this the event is only remembered. |

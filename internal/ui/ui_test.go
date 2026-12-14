@@ -478,3 +478,27 @@ func TestUsageAPI(t *testing.T) {
 		t.Fatalf("day tokens = %+v", snap.Models[0].Windows["day"])
 	}
 }
+
+func TestTasksAndActorsUseListToolsOnly(t *testing.T) {
+	tools := &fakeTools{}
+	srv := httptest.NewServer(Handler(Options{Tools: tools}))
+	defer srv.Close()
+	for path, want := range map[string]string{"/api/tasks": "list_scheduled_tasks", "/api/actors": "list_actors"} {
+		res, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK || tools.name != want {
+			t.Fatalf("%s: status %d, tool %q", path, res.StatusCode, tools.name)
+		}
+	}
+	res, err := http.Post(srv.URL+"/api/tasks", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode == http.StatusOK {
+		t.Fatal("POST /api/tasks must not be served")
+	}
+}

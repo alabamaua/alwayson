@@ -88,6 +88,13 @@ type Config struct {
 	DailyCostLimit     float64
 	UsageFlushInterval time.Duration
 	UsageTTL           string
+
+	Scheduler        bool
+	SchedulerMaxJobs int
+	ActorServer      string
+	ActorBin         string
+	ActorActions     bool
+	ActorSelf        string
 }
 
 // Default returns flag defaults. An empty Kubeconfig means "use the KUBECONFIG
@@ -147,6 +154,11 @@ func Default() Config {
 
 		UsageFlushInterval: time.Minute,
 		UsageTTL:           "35d",
+
+		Scheduler:        true,
+		SchedulerMaxJobs: 20,
+		ActorBin:         "ax",
+		ActorSelf:        "alwayson",
 	}
 }
 
@@ -294,6 +306,19 @@ func (c *Config) AddFlags(fs *flag.FlagSet) {
 		"How often to write dirty usage buckets to x-ray memory. Also flushed on shutdown. Default 1m. Not on every call.")
 	fs.StringVar(&c.UsageTTL, "usage-ttl", c.UsageTTL,
 		"TTL for usage notes in --xray-memory-map (type=usage, memory_key=usage:<model>:<yyyy-mm-dd>). Default 35d.")
+
+	fs.BoolVar(&c.Scheduler, "scheduler", c.Scheduler,
+		"Run scheduled agent jobs (chat tools schedule_task, list_scheduled_tasks, cancel_scheduled_task; UI Tasks page). Needs a model backend; jobs are saved in x-ray memory (type=scheduled_task) and reloaded on start. On by default.")
+	fs.IntVar(&c.SchedulerMaxJobs, "scheduler-max-jobs", c.SchedulerMaxJobs,
+		"Maximum pending scheduled jobs (default 20).")
+	fs.StringVar(&c.ActorServer, "actor-server", c.ActorServer,
+		"ax-server URL (AX_SERVER) for actor management: chat tools list_actors and get_actor over AX tasks (Agent Substrate actors). Empty (default) turns actor tools off.")
+	fs.StringVar(&c.ActorBin, "actor-bin", c.ActorBin,
+		"Path to the ax CLI used for actor management (default ax).")
+	fs.BoolVar(&c.ActorActions, "actor-actions", c.ActorActions,
+		"Also offer suspend_actor and resume_actor to chat. Off by default. Scheduled jobs never get them.")
+	fs.StringVar(&c.ActorSelf, "actor-self", c.ActorSelf,
+		"This agent's own AX task name, which suspend_actor refuses (default alwayson).")
 }
 
 // ClaudeCLI reports whether --llm=claude-cli.
@@ -455,6 +480,12 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("duplicate --mcp-allow-tools for server %q (list all tools in one flag)", a.Server)
 		}
 		allowSeen[key] = struct{}{}
+	}
+	if c.SchedulerMaxJobs < 1 || c.SchedulerMaxJobs > 500 {
+		return fmt.Errorf("invalid --scheduler-max-jobs %d (want 1-500)", c.SchedulerMaxJobs)
+	}
+	if c.ActorActions && c.ActorServer == "" {
+		return fmt.Errorf("--actor-actions needs --actor-server")
 	}
 	return nil
 }

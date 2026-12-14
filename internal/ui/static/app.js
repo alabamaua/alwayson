@@ -3,6 +3,7 @@ import { mountGraph } from './graph.js';
 import { mountEvents } from './events.js';
 import { mountIssues } from './issues.js';
 import { mountUsage } from './usage.js';
+import { mountTasks } from './tasks.js';
 import { mountDetail } from './detail.js';
 import { mountChat } from './chat.js';
 import { renderHealth } from './health.js';
@@ -37,6 +38,7 @@ async function main() {
     events: mountEvents($('#view-events'), { onService: detail.service }),
     issues: mountIssues($('#view-issues'), { onIssue: detail.issue }),
     usage: mountUsage($('#view-usage')),
+    tasks: mountTasks($('#view-tasks'), { onIssue: detail.issue }),
   };
   mountChat($('#chat'), config, {
     onIssue: detail.issue,
